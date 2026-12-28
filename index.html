@@ -18,6 +18,11 @@ button.main{background:var(--ac);border:0;color:#fff;font-weight:700}
 #status,small{color:var(--mut)}#status{text-align:center}
 #alert{display:none;position:fixed;inset:0;z-index:9;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:24px;background:#ffcc00;color:#000;font-size:30px;font-weight:700;animation:f 1s steps(2,start) infinite}
 @keyframes f{to{background:#d93025;color:#fff}}
+h2{margin:0 0 12px;padding:20px 16px;border-radius:16px;background:linear-gradient(135deg,#0061a8,#00a37a);color:#fff;text-align:center}
+details{background:var(--card);border-radius:16px;padding:12px;margin:10px 0;box-shadow:0 2px 10px #0002}summary{font-weight:700;cursor:pointer}
+#dist{background:var(--card);border-radius:16px;padding:8px;border-bottom:6px solid #00a37a}
+.row{display:flex;gap:6px}.row button{width:56px}
+#list{max-height:220px;overflow:auto}#list button{text-align:left;padding:10px;margin:3px 0}
 </style>
 </head>
 <body>
@@ -26,11 +31,12 @@ button.main{background:var(--ac);border:0;color:#fff;font-weight:700}
 <label for="st">Bạn xuống ga hoặc trạm nào?</label>
 <select id="st"></select>
 <details><summary>🚌 Thêm trạm xe buýt</summary>
-<input id="bn" placeholder="Tên trạm">
-<p>Chạm vào bản đồ để chọn vị trí trạm:</p>
+<div class="row"><input id="bn" placeholder="Gõ tên trạm để tìm" autocomplete="off"><button id="arrow" aria-label="Xem danh sách trạm">▼</button></div>
+<div id="list"></div>
+<p>Chạm vào chấm xanh trên bản đồ để chọn trạm. Nếu thiếu trạm, chạm đúng vị trí đó rồi tự đặt tên.</p>
 <div id="map"></div>
-<input id="bc" placeholder="Tọa độ (tự điền khi chạm bản đồ)" readonly>
-<button id="add">Lưu trạm</button>
+<input id="bc" type="hidden">
+<button id="add"class="main">Chọn trạm này</button>
 <button id="here">Đang đứng tại trạm: lấy vị trí này</button>
 <button id="del">Xóa trạm đang chọn</button>
 <p id="msg"></p></details>
@@ -70,19 +76,39 @@ $("test").onclick=()=>{if(!vib([600,300,600]))$("status").textContent="Máy này
 $("add").onclick=()=>{if(watch!==null)return $("msg").textContent="Hãy dừng theo dõi trước";
 const n=$("bn").value.trim(),m=$("bc").value.match(/^\s*\(?\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)?\s*$/);
 if(!n||!m||Math.abs(+m[1])>90||Math.abs(+m[2])>180)return $("msg").textContent="Cần nhập tên trạm và tọa độ dạng 10.7721, 106.6983";
-bus.push([n,+m[1],+m[2]]);const ok=save();render(METRO+bus.length-1);$("msg").textContent=ok?"Đã lưu và chọn trạm":"Đã thêm, nhưng máy không lưu được cho lần sau";$("bn").value=$("bc").value="";if(pin){pin.remove();pin=null}};
-$("here").onclick=()=>{$("msg").textContent="Đang lấy vị trí…";navigator.geolocation.getCurrentPosition(p=>{if(map){setPin(p.coords.latitude,p.coords.longitude);map.setView([p.coords.latitude,p.coords.longitude],17)}else $("bc").value=p.coords.latitude.toFixed(6)+", "+p.coords.longitude.toFixed(6);$("msg").textContent="Sai số "+Math.round(p.coords.accuracy)+" m. Đặt tên rồi bấm Lưu trạm"},()=>$("msg").textContent="Không lấy được vị trí",{enableHighAccuracy:true,timeout:15000})};
+let k=bus.findIndex(b=>b[0]===n&&b[1]===+m[1]&&b[2]===+m[2]);if(k<0)k=bus.push([n,+m[1],+m[2]])-1;const ok=save();render(METRO+k);$("msg").textContent=ok?"Đã chọn trạm, bấm Bắt đầu theo dõi":"Đã thêm, nhưng máy không lưu được cho lần sau";$("bn").value=$("bc").value="";if(pin){pin.remove();pin=null}};
+$("here").onclick=()=>{$("msg").textContent="Đang lấy vị trí…";navigator.geolocation.getCurrentPosition(p=>{if(map){setPin(p.coords.latitude,p.coords.longitude);map.setView([p.coords.latitude,p.coords.longitude],17)}else $("bc").value=p.coords.latitude.toFixed(6)+", "+p.coords.longitude.toFixed(6);$("msg").textContent="Sai số "+Math.round(p.coords.accuracy)+" m. Đặt tên rồi bấm Chọn trạm này"},()=>$("msg").textContent="Không lấy được vị trí",{enableHighAccuracy:true,timeout:15000})};
 $("del").onclick=()=>{const i=$("st").value-METRO;if(watch!==null||i<0)return $("msg").textContent="Chỉ xóa được trạm xe buýt khi đã dừng theo dõi";bus.splice(i,1);save();render();$("msg").textContent="Đã xóa"};
 let map,pin;
 function setPin(lat,lng){$("bc").value=lat.toFixed(6)+", "+lng.toFixed(6);if(pin)pin.setLatLng([lat,lng]);else pin=L.circleMarker([lat,lng],{radius:10,color:"#d93025",fillOpacity:.8}).addTo(map)}
 document.querySelector("details").addEventListener("toggle",e=>{if(!e.target.open)return;
 if(!window.L)return $("msg").textContent="Không tải được bản đồ, hãy kiểm tra mạng rồi tải lại trang";
+loadStops();
 if(map)return map.invalidateSize();
-map=L.map("map").setView([10.7769,106.7009],14);
+map=L.map("map",{preferCanvas:true}).setView([10.7769,106.7009],14);
 L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Tiles © Esri"}).on("tileerror",()=>$("msg").textContent="Không tải được ảnh bản đồ, hãy thử mạng khác").addTo(map);
 setTimeout(()=>map.invalidateSize(),300);
+layer=L.layerGroup().addTo(map);map.on("moveend",draw);draw();
 map.on("click",ev=>{const c=ev.latlng.wrap();setPin(c.lat,c.lng)});
 navigator.geolocation.getCurrentPosition(p=>{if(!pin)map.setView([p.coords.latitude,p.coords.longitude],16)},()=>{})});
+let stops=[],layer,loading=false;
+const plain=t=>t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/gi,"d").toLowerCase();
+function pick(s){$("bn").value=s[0];$("list").innerHTML="";if(!map)return;setPin(s[1],s[2]);map.setView([s[1],s[2]],17);$("msg").textContent="Bấm Chọn trạm này để xác nhận"}
+function draw(){if(!layer)return;layer.clearLayers();if(map.getZoom()<14)return;const b=map.getBounds();
+stops.filter(s=>b.contains([s[1],s[2]])).forEach(s=>L.circleMarker([s[1],s[2]],{radius:8,color:"#fff",weight:2,fillColor:"#0061a8",fillOpacity:1,bubblingMouseEvents:false}).on("click",()=>pick(s)).addTo(layer))}
+function show(all){const q=all?"":plain($("bn").value.trim());if(!all&&!q)return $("list").innerHTML="";
+const c=map?map.getCenter():{lat:10.7769,lng:106.7009};
+const found=stops.filter(s=>plain(s[0]).includes(q)).map(s=>[s,meters(c.lat,c.lng,s[1],s[2])]).sort((a,b)=>a[1]-b[1]).slice(0,20);
+$("list").innerHTML="";found.forEach(([s,d])=>{const e=document.createElement("button");e.textContent=s[0]+(s[3]?" · "+s[3]:"")+" · cách tâm bản đồ "+(d<1000?Math.round(d)+" m":(d/1000).toFixed(1)+" km");e.onclick=()=>pick(s);$("list").append(e)});
+if(!found.length)$("list").textContent=stops.length?"Không tìm thấy trạm":"Chưa tải được danh sách trạm"}
+async function loadStops(){if(stops.length||loading)return;loading=true;$("msg").textContent="Đang tải trạm xe buýt…";
+const q=encodeURIComponent('[out:json][timeout:40];node["highway"="bus_stop"](10.35,106.35,11.17,107.03);out;');
+for(const u of ["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter"]){try{
+const j=await (await fetch(u+"?data="+q)).json();
+stops=j.elements.map(e=>[e.tags.name||"Trạm chưa có tên",e.lat,e.lon,e.tags["addr:street"]||e.tags.ref||""]);if(stops.length)break}catch(e){}}
+loading=false;$("msg").textContent=stops.length?"Đã tải "+stops.length+" trạm":"Không tải được trạm, hãy đóng rồi mở lại mục này";draw()}
+$("bn").oninput=()=>show(false);
+$("arrow").onclick=()=>$("list").innerHTML?$("list").innerHTML="":show(true);
 $("ok").onclick=()=>{clearInterval(buzz);vib(0);$("alert").style.display="none"};
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&watch!==null)awake()});
 </script>
