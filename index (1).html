@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nhắc đến trạm</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+#map{height:300px;border-radius:12px;margin:6px 0;z-index:0}
+:root{color-scheme:light;--bg:#f4f6f8;--card:#fff;--fg:#16202a;--mut:#5b6773;--ac:#0061a8}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f151b;--card:#1a232c;--fg:#eef2f5;--mut:#9eabb7;--ac:#3d9be0}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:420px;margin:auto;padding:16px}
+select,button,input{box-sizing:border-box;width:100%;font:inherit;padding:14px;margin:6px 0;border-radius:12px;border:1px solid var(--mut);background:var(--card);color:var(--fg)}
+button.main{background:var(--ac);border:0;color:#fff;font-weight:700}
+#dist{font-size:52px;font-weight:700;text-align:center;margin:16px 0 0}
+#status,small{color:var(--mut)}#status{text-align:center}
+#alert{display:none;position:fixed;inset:0;z-index:9;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:24px;background:#ffcc00;color:#000;font-size:30px;font-weight:700;animation:f 1s steps(2,start) infinite}
+@keyframes f{to{background:#d93025;color:#fff}}
+</style>
+</head>
+<body>
+<main>
+<h2>🚇🚌 Nhắc đến trạm</h2>
+<label for="st">Bạn xuống ga hoặc trạm nào?</label>
+<select id="st"></select>
+<details><summary>🚌 Thêm trạm xe buýt</summary>
+<input id="bn" placeholder="Tên trạm">
+<p>Chạm vào bản đồ để chọn vị trí trạm:</p>
+<div id="map"></div>
+<input id="bc" placeholder="Tọa độ (tự điền khi chạm bản đồ)" readonly>
+<button id="add">Lưu trạm</button>
+<button id="here">Đang đứng tại trạm: lấy vị trí này</button>
+<button id="del">Xóa trạm đang chọn</button>
+<p id="msg"></p></details>
+<button class="main" id="go">Bắt đầu theo dõi</button>
+<button id="test">Thử rung</button>
+<div id="dist">—</div>
+<p id="status">Chưa theo dõi</p>
+<small>Giữ trang này mở và màn hình sáng trong suốt chuyến đi. Ở đoạn ngầm (Bến Thành, Nhà hát Thành phố, Ba Son) GPS có thể mất, hãy tự để ý ga.</small>
+<p><small id="ios"></small></p>
+</main>
+<div id="alert"><div>SẮP ĐẾN TRẠM<br><span id="name"></span></div><button id="ok" style="max-width:240px;margin-top:32px">Đã biết</button></div>
+<script>
+const S=[["Bến Thành",10.7708,106.6975],["Nhà hát Thành phố",10.7747,106.7015],["Ba Son",10.7815,106.7080],["Công viên Văn Thánh",10.7961,106.7155],["Tân Cảng",10.7986,106.7232],["Thảo Điền",10.8005,106.7337],["An Phú",10.8021,106.7423],["Rạch Chiếc",10.8086,106.7553],["Phước Long",10.8214,106.7582],["Bình Thái",10.8327,106.7639],["Thủ Đức",10.8464,106.7717],["Khu Công nghệ cao",10.8590,106.7888],["Đại học Quốc gia",10.8663,106.8012],["Bến xe Suối Tiên",10.8796,106.8141]];
+const $=id=>document.getElementById(id);
+const METRO=S.length;
+let bus=[];try{bus=JSON.parse(localStorage.getItem("bus"))||[]}catch(e){}
+function render(sel){S.length=METRO;S.push(...bus);$("st").length=0;S.forEach((s,i)=>$("st").add(new Option((i<METRO?"🚇 ":"🚌 ")+s[0],i)));if(sel!==undefined)$("st").value=sel}
+const save=()=>{try{localStorage.setItem("bus",JSON.stringify(bus));return true}catch(e){return false}};
+render();
+let watch=null,lock=null,buzz=null,last=0,timer=null;
+if(!navigator.vibrate)$("ios").textContent="Máy này (thường là iPhone) không cho trang web rung. Khi gần đến, màn hình sẽ nhấp nháy, hãy cầm máy trên tay.";
+const vib=p=>navigator.vibrate&&navigator.vibrate(p);
+function meters(a,b,c,d){const r=Math.PI/180,x=Math.sin((c-a)*r/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin((d-b)*r/2)**2;return 12742000*Math.asin(Math.sqrt(x))}
+async function awake(){try{lock=await navigator.wakeLock.request("screen")}catch(e){$("status").textContent="Không giữ được màn hình sáng, hãy tắt tự động khóa."}}
+function stop(msg){if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;clearInterval(timer);if(lock)lock.release().catch(()=>{});lock=null;$("go").textContent="Bắt đầu theo dõi";$("st").disabled=false;$("status").textContent=msg||"Đã dừng"}
+function arrive(){const n=S[$("st").value][0];stop("Đã nhắc");$("name").textContent=n;$("alert").style.display="flex";vib([600,300,600]);buzz=setInterval(()=>vib([600,300,600]),2000)}
+function onPos(p){const s=S[$("st").value],c=p.coords,d=meters(c.latitude,c.longitude,s[1],s[2]);
+const isBus=+$("st").value>=METRO;if(c.accuracy>(isBus?100:300)){$("status").textContent="Tín hiệu GPS yếu (sai số "+Math.round(c.accuracy)+" m)";return}
+last=Date.now();$("dist").textContent=d<1000?Math.round(d)+" m":(d/1000).toFixed(1)+" km";
+$("status").textContent="Đang theo dõi, sai số "+Math.round(c.accuracy)+" m";if(d<=(isBus?200:500))arrive()}
+$("go").onclick=()=>{if(watch!==null)return stop();
+if(!navigator.geolocation){$("status").textContent="Trình duyệt không hỗ trợ định vị";return}
+vib(100);last=Date.now();$("go").textContent="Dừng";$("st").disabled=true;$("dist").textContent="—";$("status").textContent="Đang tìm vị trí…";awake();
+watch=navigator.geolocation.watchPosition(onPos,e=>{if(e.code===1)stop("Bạn chưa cho phép truy cập vị trí");else $("status").textContent="Chưa lấy được vị trí"},{enableHighAccuracy:true,maximumAge:5000});
+timer=setInterval(()=>{if(Date.now()-last>30000){$("status").textContent="⚠️ Mất tín hiệu GPS, hãy tự để ý ga";vib(200)}},10000)};
+$("test").onclick=()=>{if(!vib([600,300,600]))$("status").textContent="Máy này không hỗ trợ rung từ trang web"};
+$("add").onclick=()=>{if(watch!==null)return $("msg").textContent="Hãy dừng theo dõi trước";
+const n=$("bn").value.trim(),m=$("bc").value.match(/^\s*\(?\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)?\s*$/);
+if(!n||!m||Math.abs(+m[1])>90||Math.abs(+m[2])>180)return $("msg").textContent="Cần nhập tên trạm và tọa độ dạng 10.7721, 106.6983";
+bus.push([n,+m[1],+m[2]]);const ok=save();render(METRO+bus.length-1);$("msg").textContent=ok?"Đã lưu và chọn trạm":"Đã thêm, nhưng máy không lưu được cho lần sau";$("bn").value=$("bc").value="";if(pin){pin.remove();pin=null}};
+$("here").onclick=()=>{$("msg").textContent="Đang lấy vị trí…";navigator.geolocation.getCurrentPosition(p=>{if(map){setPin(p.coords.latitude,p.coords.longitude);map.setView([p.coords.latitude,p.coords.longitude],17)}else $("bc").value=p.coords.latitude.toFixed(6)+", "+p.coords.longitude.toFixed(6);$("msg").textContent="Sai số "+Math.round(p.coords.accuracy)+" m. Đặt tên rồi bấm Lưu trạm"},()=>$("msg").textContent="Không lấy được vị trí",{enableHighAccuracy:true,timeout:15000})};
+$("del").onclick=()=>{const i=$("st").value-METRO;if(watch!==null||i<0)return $("msg").textContent="Chỉ xóa được trạm xe buýt khi đã dừng theo dõi";bus.splice(i,1);save();render();$("msg").textContent="Đã xóa"};
+let map,pin;
+function setPin(lat,lng){$("bc").value=lat.toFixed(6)+", "+lng.toFixed(6);if(pin)pin.setLatLng([lat,lng]);else pin=L.circleMarker([lat,lng],{radius:10,color:"#d93025",fillOpacity:.8}).addTo(map)}
+document.querySelector("details").addEventListener("toggle",e=>{if(!e.target.open)return;
+if(!window.L)return $("msg").textContent="Không tải được bản đồ, hãy kiểm tra mạng rồi tải lại trang";
+if(map)return map.invalidateSize();
+map=L.map("map").setView([10.7769,106.7009],14);
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Tiles © Esri"}).on("tileerror",()=>$("msg").textContent="Không tải được ảnh bản đồ, hãy thử mạng khác").addTo(map);
+setTimeout(()=>map.invalidateSize(),300);
+map.on("click",ev=>{const c=ev.latlng.wrap();setPin(c.lat,c.lng)});
+navigator.geolocation.getCurrentPosition(p=>{if(!pin)map.setView([p.coords.latitude,p.coords.longitude],16)},()=>{})});
+$("ok").onclick=()=>{clearInterval(buzz);vib(0);$("alert").style.display="none"};
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&watch!==null)awake()});
+</script>
+</body>
+</html>
